@@ -1,0 +1,69 @@
+# manx: design
+
+## Intent
+
+When the model runs `long-command | tail -30` (or `| grep …`, `| head …`), the
+person sees nothing until the command ends, and everything the filter drops is
+lost to both of them. manx is a Claude Code plugin (a mod: a hooks module) that
+rewrites such commands so the unfiltered stream is kept in a log file. The
+person watches that file live under the running tool call; the model gets the
+filtered result plus the log's path, and reads the rest later if it needs to,
+the same way oversized tool output is already persisted.
+
+## Goals
+
+- Rewrite `… | F args` to `… | tee <log> | F args` when the last stage of a
+  pipeline is a recognized filter: `tail`, `head`, `grep`/`egrep`/`fgrep`,
+  `rg`, `sed -n`.
+- Show the last ~10 lines of the log under the running Bash row, refreshed
+  about twice a second; once the call ends, show the log's path instead.
+- Append to the model's result one line: `Full output (N lines) saved to <log>`.
+- Permission checks judge the command the model wrote, not the rewrite, so
+  the person's allow rules keep working and no new prompts appear for `tee`.
+
+## Non-goals
+
+- Changing commands that are not of this shape, background commands
+  (`run_in_background`), or filters in the middle of a pipeline.
+- A separate pane.
+
+## Anti-goals
+
+- Any change in what the command does or returns. Exit status, the filtered
+  output, and early termination stay as they were. Plain `tee` (not `tee -p`)
+  dies on SIGPIPE when `head` exits, so `yes | head` still stops; its log ends
+  at that point.
+- Rewriting a command the parser is not certain about. Ambiguity means the
+  command passes through untouched.
+
+## Constraints
+
+- The mod API rewrites `command` at `tool.call`, which runs before
+  `tool.check`; the original is restored for the permission verdict by a
+  `tool.check` hook keyed on `tool_use_id`.
+- Logs go in the session's tool-results folder (beside the transcript), as
+  `manx-<tool_use_id>.log`; the scratchpad is the fallback.
+
+## Approaches
+
+1. **Rewrite with `tee`, render under the tool row** (chosen). Uses only the
+   Bash tool's normal run path; the live view is a `ToolUse` render hook
+   polling the log with `$.fs`.
+2. Run the command ourselves via `$.process.spawn` at `tool.run`. Full control
+   of streams, but loses the Bash tool's sandbox, cwd tracking, timeouts and
+   backgrounding.
+3. Live view in a pane. Rejected by the person in favour of output under the
+   running call.
+
+## Packaging
+
+The repository root is the plugin, named `manx`, with
+`.claude-plugin/marketplace.json` listing it (`source: "./"`). During
+development it is loaded through a link from this session's mods folder, so
+it hot-reloads.
+
+## Left to the builder
+
+The shell tokenizer: enough to split top-level `|`, `&&`, `||`, `;` outside
+quotes, `$(…)`, backticks, braces and subshells, and to bail out on heredocs
+or anything it does not recognize.
