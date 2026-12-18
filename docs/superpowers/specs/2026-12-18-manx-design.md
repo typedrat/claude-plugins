@@ -57,8 +57,9 @@ the same way oversized tool output is already persisted.
 
 ## Packaging
 
-The repository root is the plugin, named `manx`, with
-`.claude-plugin/marketplace.json` listing it (`source: "./"`). During
+The repository `typedrat/claude-plugins` (public) is a marketplace for
+several plugins: `.claude-plugin/marketplace.json` at its root lists each one,
+and manx lives in `plugins/manx/` (`source: "./plugins/manx"`). During
 development it is loaded through a link from this session's mods folder, so
 it hot-reloads.
 

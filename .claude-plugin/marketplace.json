@@ -1,0 +1,10 @@
+{
+  "name": "typedrat",
+  "owner": {
+    "name": "typedrat"
+  },
+  "metadata": {
+    "description": "Claude Code plugins by typedrat."
+  },
+  "plugins": []
+}
