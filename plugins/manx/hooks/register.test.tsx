@@ -1,9 +1,9 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, test, type TestBody } from 'claude-code/testing'
 
 const LOG = '/scratch/manx-u1.log'
 const BASH_RESULT = { stdout: 'x', stderr: '', interrupted: false, isImage: false }
 
-type On = Parameters<Parameters<typeof test>[1]>[1]
+type On = Parameters<TestBody>[1]
 
 /** Stands in for the engine: a session with a scratchpad and a 2 KiB log. */
 function engine(
@@ -93,4 +93,67 @@ test('with neither a scratchpad nor a transcript the command runs unchanged', as
   await $.tool.call({ tool: 'Bash', command: 'make | tail -3', tool_use_id: 'u1' })
 
   expect(commands).toEqual(['make | tail -3'])
+})
+
+const LINES = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
+
+function toolRow(isRunning: boolean, command = `make | tee '${LOG}' | tail -3`) {
+  return {
+    plugin: 'manx',
+    component: 'ToolUse',
+    requestId: 'u1',
+    props: {
+      tool_use_id: 'u1',
+      tool: 'Bash',
+      input: { command },
+      isRunning,
+      isErrored: false,
+      isInterrupted: false,
+    },
+  } as const
+}
+
+function logOnDisk(on: On): void {
+  on('session.info', () => ({
+    value: { transcriptPath: '/t/s.jsonl', scratchpadDir: '/scratch' },
+  }))
+  on('fs.stat', () => ({
+    value: { kind: 'file', size: LINES.length, mtimeMs: 0, isLink: false },
+  }))
+  on('fs.read', () => ({ value: LINES }))
+}
+
+test('a running call shows the last ten lines of its log', async ($, on) => {
+  logOnDisk(on)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...toolRow(true), surface })
+
+    const tail = await ui.find({ type: 'Text', text: /line 15/ })
+    expect(tail?.text).toContain('line 6')
+    expect(tail?.text).not.toContain('line 5\n')
+    await ui.unmount()
+  }
+})
+
+test('a finished call shows where its log is', async ($, on) => {
+  logOnDisk(on)
+
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...toolRow(false), surface })
+
+    expect((await ui.find({ type: 'Text', text: /manx-u1\.log/ }))?.text).toBe(
+      `Full output: ${LOG}`,
+    )
+    await ui.unmount()
+  }
+})
+
+test('a call manx did not rewrite is drawn as the engine draws it', async ($, on) => {
+  logOnDisk(on)
+
+  const ui = await $.ui.mount({ ...toolRow(true, 'make | tail -3'), surface: 'terminal' })
+
+  expect(await ui.find({ type: 'Text', text: /line 15/ })).toBe(undefined)
+  await ui.unmount()
 })

@@ -19,4 +19,7 @@ claude plugin install <plugin> --marketplace typedrat/claude-plugins
 
 ## Plugins
 
-None released yet.
+- [manx](plugins/manx/README.md): keeps the full output of Bash pipelines
+  that end in a filter such as `tail` or `grep`, shows it live under the tool
+  call, and tells Claude where it is saved. Install with
+  `/plugin install manx --marketplace typedrat/claude-plugins`.

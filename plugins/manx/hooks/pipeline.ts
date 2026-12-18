@@ -66,7 +66,7 @@ function scanPipelines(command: string): Pipeline[] | undefined {
     if (depth > 0) continue
 
     // A `#` that starts a word opens a comment, which could hide anything.
-    if (c === '#' && (i === 0 || /\s/.test(command[i - 1]))) return undefined
+    if (c === '#' && (i === 0 || /\s/.test(command[i - 1] ?? ''))) return undefined
 
     if (c === '|') {
       if (next === '|') {
@@ -98,7 +98,7 @@ function scanPipelines(command: string): Pipeline[] | undefined {
 function filterOf(stage: string): string | undefined {
   const words = stage.trim().split(/\s+/)
   let index = 0
-  while (index < words.length && ASSIGNMENT.test(words[index])) index++
+  while (ASSIGNMENT.test(words[index] ?? '')) index++
 
   const name = words[index]?.split('/').pop()
   if (name === undefined || !FILTERS.has(name)) return undefined
@@ -123,19 +123,21 @@ export function insertTee(
   const insertions: Array<{ at: number; filter: string }> = []
   for (const { stageStarts, end } of pipelines) {
     if (stageStarts.length < 2) continue
-    const start = stageStarts[stageStarts.length - 1]
+    const start = stageStarts.at(-1)
+    if (start === undefined) continue
     const filter = filterOf(command.slice(start, end))
     if (filter === undefined) continue
     const leading = command.slice(start, end).search(/\S/)
     insertions.push({ at: start + leading, filter })
   }
-  if (insertions.length === 0) return undefined
+  const [first] = insertions
+  if (first === undefined) return undefined
 
   let rewritten = command
   for (const { at } of [...insertions].reverse()) {
     rewritten = rewritten.slice(0, at) + teeStage(logPath) + rewritten.slice(at)
   }
-  return { command: rewritten, filter: insertions[0].filter }
+  return { command: rewritten, filter: first.filter }
 }
 
 /** Removes every `tee` stage `insertTee` added for this log. */
