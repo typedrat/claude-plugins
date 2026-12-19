@@ -157,3 +157,60 @@ test('a call manx did not rewrite is drawn as the engine draws it', async ($, on
   expect(await ui.find({ type: 'Text', text: /line 15/ })).toBe(undefined)
   await ui.unmount()
 })
+
+test('a tee Claude wrote itself is kept as written and gets the note', async ($, on) => {
+  const commands: string[] = []
+  const checked: string[] = []
+  engine(on, commands, checked)
+  const command = 'make | tee /scratch/manx-build.log | tail -3'
+
+  const result = await $.tool.call({ tool: 'Bash', command, tool_use_id: 'u1' })
+
+  expect(commands).toEqual([command])
+  expect(checked).toEqual([command])
+  expect(result.context).toContain(
+    'Full output (2.0 KiB) of this command saved to /scratch/manx-build.log; read it for lines the tail stage omitted.',
+  )
+})
+
+test('a call that ended in an error gets no note', async ($, on) => {
+  on('session.info', () => ({ value: { transcriptPath: '/t/s.jsonl', scratchpadDir: '/scratch' } }))
+  on('fs.write', () => ({ value: undefined }))
+  on('fs.stat', () => ({ value: { kind: 'file', size: 0, mtimeMs: 0, isLink: false } }))
+  on('tool.check', () => ({ decision: 'allow' }))
+  on('tool.call', () => ({ isError: true, result: 'refused', text: 'refused' }))
+
+  const result = await $.tool.call({ tool: 'Bash', command: 'make | tail -3', tool_use_id: 'u1' })
+
+  expect(result.context ?? []).toEqual([])
+})
+
+test('a running call with a tee Claude wrote shows its log', async ($, on) => {
+  logOnDisk(on)
+
+  const ui = await $.ui.mount({
+    ...toolRow(true, 'make | tee /scratch/manx-build.log | tail -3'),
+    surface: 'terminal',
+  })
+
+  expect((await ui.find({ type: 'Text', text: /line 15/ }))?.text).toContain('line 6')
+  await ui.unmount()
+})
+
+test('the system prompt tells Claude to tee filtered pipelines into the scratchpad', async ($, on) => {
+  on('session.info', () => ({ value: { transcriptPath: '/t/s.jsonl', scratchpadDir: '/scratch' } }))
+  on('prompt.compose', () => ({ sections: [{ id: 'core', text: 'core', scope: 'shared' }] }))
+
+  const { sections } = await $.prompt.compose({
+    model: 'claude-opus-5-5',
+    promptModel: 'claude-opus-5-5',
+    surfaces: ['terminal'],
+    tools: ['Bash'],
+    outputStyle: null,
+    traits: [],
+  })
+
+  const manx = sections.find(section => section.id === 'manx')
+  expect(manx?.scope).toBe('session')
+  expect(manx?.text).toContain('tee /scratch/manx-')
+})

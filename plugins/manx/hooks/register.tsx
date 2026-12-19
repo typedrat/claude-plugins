@@ -1,17 +1,38 @@
 import type { EngineInterface, Register } from 'claude-code'
-import { insertTee, removeTee, shellQuote } from './pipeline'
+import { findTeeLog, insertTee, removeTee } from './pipeline'
 
 /**
- * Where a call's log goes. The scratchpad comes first because sandboxed
- * commands may write there; a `tee` that cannot open its file prints an
- * error, which would change the command's output.
+ * Where logs go. The scratchpad comes first because sandboxed commands may
+ * write there; a `tee` that cannot open its file prints an error, which would
+ * change the command's output.
  */
-async function logPathFor($: EngineInterface, toolUseId: string): Promise<string | undefined> {
+async function logDirectoryOf($: EngineInterface): Promise<string | undefined> {
   const { scratchpadDir, transcriptPath } = await $.session.info()
-  const name = `manx-${toolUseId}.log`
-  if (scratchpadDir) return `${scratchpadDir}/${name}`
-  if (transcriptPath) return `${transcriptPath.replace(/\.jsonl$/, '')}/tool-results/${name}`
+  if (scratchpadDir) return scratchpadDir
+  if (transcriptPath) return `${transcriptPath.replace(/\.jsonl$/, '')}/tool-results`
   return undefined
+}
+
+async function logPathFor($: EngineInterface, toolUseId: string): Promise<string | undefined> {
+  const directory = await logDirectoryOf($)
+  return directory === undefined ? undefined : `${directory}/manx-${toolUseId}.log`
+}
+
+function instructions(directory: string): string {
+  return [
+    '# Filtered Bash output',
+    '',
+    'When a Bash command is a pipeline ending in `tail`, `head`, `grep`, `egrep`, ' +
+      '`fgrep`, `rg` or `sed -n`, put a `tee` stage directly in front of that filter, ' +
+      `writing to \`${directory}/manx-<name>.log\` with a short <name> not used before ` +
+      'in this session. For example:',
+    '',
+    `    cargo test 2>&1 | tee ${directory}/manx-cargo-test.log | tail -30`,
+    '',
+    'The person watches that file while the command runs, and the result names it ' +
+      'so you can read the lines the filter left out. Leave it out of commands run ' +
+      'in the background.',
+  ].join('\n')
 }
 
 const LIVE_LINES = 10
@@ -49,15 +70,21 @@ function formatSize(bytes: number): string {
 export const register: Register = on => {
   on('tool.call', { tool: 'Bash' }, async ($, e, next) => {
     if (e.run_in_background || !e.tool_use_id) return next(e)
-    const log = await logPathFor($, e.tool_use_id)
-    if (log === undefined) return next(e)
-    const rewrite = insertTee(e.command, log)
-    if (rewrite === undefined) return next(e)
+    const directory = await logDirectoryOf($)
+    if (directory === undefined) return next(e)
+
+    // A tee Claude wrote is used as written; otherwise one is inserted.
+    const written = findTeeLog(e.command, directory)
+    const rewrite =
+      written === undefined ? insertTee(e.command, `${directory}/manx-${e.tool_use_id}.log`) : undefined
+    const log = written?.log ?? (rewrite && `${directory}/manx-${e.tool_use_id}.log`)
+    const filter = written?.filter ?? rewrite?.filter
+    if (log === undefined || filter === undefined) return next(e)
 
     // tee creates the file but not its folder.
     await $.fs.write(log, '')
-    const ran = await next({ ...e, command: rewrite.command })
-    if (ran.deny !== undefined) return ran
+    const ran = await next(rewrite === undefined ? e : { ...e, command: rewrite.command })
+    if (ran.deny !== undefined || ran.isError) return ran
 
     const size = await $.fs.stat(log).then(
       stat => stat.size,
@@ -66,16 +93,26 @@ export const register: Register = on => {
     if (size === undefined) return ran
     const note =
       `Full output (${formatSize(size)}) of this command saved to ${log}; ` +
-      `read it for lines the ${rewrite.filter} stage omitted.`
+      `read it for lines the ${filter} stage omitted.`
     return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
 
+  on('prompt.compose', async ($, e, next) => {
+    const { sections } = await next(e)
+    const directory = await logDirectoryOf($)
+    if (directory === undefined) return { sections }
+    return {
+      sections: [...sections, { id: 'manx', scope: 'session', text: instructions(directory) }],
+    }
+  })
+
   on('ui.render', { component: 'ToolUse' }, async ($, e, next) => {
-    const { tool_use_id, tool, input, isRunning, isExpanded } = e.props
+    const { tool, input, isRunning, isExpanded } = e.props
     const command = (input as { command?: unknown } | undefined)?.command
     if (tool !== 'Bash' || typeof command !== 'string') return next(e)
-    const log = await logPathFor($, tool_use_id)
-    if (log === undefined || !command.includes(`tee ${shellQuote(log)} | `)) return next(e)
+    const directory = await logDirectoryOf($)
+    const log = directory === undefined ? undefined : findTeeLog(command, directory)?.log
+    if (log === undefined) return next(e)
     if (!isRunning && isExpanded) return next(e)
 
     const { Box, Text } = $.ui.resolve(e)

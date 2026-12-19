@@ -108,28 +108,56 @@ function filterOf(stage: string): string | undefined {
   return name
 }
 
+type TrailingFilter = {
+  /** Offset of the filter stage's first word. */
+  at: number
+  filter: string
+  /** The stage before the filter, and whether a stage precedes that one. */
+  previous: string
+  isPreviousFirst: boolean
+}
+
+/** Every top-level pipeline that ends in a recognized filter. */
+function trailingFilters(command: string): TrailingFilter[] | undefined {
+  const pipelines = scanPipelines(command)
+  if (pipelines === undefined) return undefined
+
+  const found: TrailingFilter[] = []
+  for (const { stageStarts, end } of pipelines) {
+    const start = stageStarts.at(-1)
+    const previousStart = stageStarts.at(-2)
+    if (start === undefined || previousStart === undefined) continue
+    const filter = filterOf(command.slice(start, end))
+    if (filter === undefined) continue
+    found.push({
+      at: start + command.slice(start, end).search(/\S/),
+      filter,
+      // The previous stage runs up to its `|` or `|&`.
+      previous: command.slice(previousStart, start).replace(/\|&?$/, ''),
+      isPreviousFirst: stageStarts.length === 2,
+    })
+  }
+  return found
+}
+
+/** The file a `tee` stage writes when it names exactly one, without options. */
+function teeTarget(stage: string): string | undefined {
+  const match = /^tee\s+(?:'([^']*)'|"([^"$`\\]*)"|([^\s'"$`\\;|&<>]+))$/.exec(stage.trim())
+  return match === null ? undefined : (match[1] ?? match[2] ?? match[3])
+}
+
 /**
  * Inserts a `tee` of the log before every top-level pipeline's trailing
- * filter. Answers the rewritten command and the first filter's name, or
- * undefined when nothing qualifies.
+ * filter that has no `tee` in front of it already. Answers the rewritten
+ * command and the first filter's name, or undefined when nothing qualifies.
  */
 export function insertTee(
   command: string,
   logPath: string,
 ): { command: string; filter: string } | undefined {
-  const pipelines = scanPipelines(command)
-  if (pipelines === undefined) return undefined
-
-  const insertions: Array<{ at: number; filter: string }> = []
-  for (const { stageStarts, end } of pipelines) {
-    if (stageStarts.length < 2) continue
-    const start = stageStarts.at(-1)
-    if (start === undefined) continue
-    const filter = filterOf(command.slice(start, end))
-    if (filter === undefined) continue
-    const leading = command.slice(start, end).search(/\S/)
-    insertions.push({ at: start + leading, filter })
-  }
+  const insertions = (trailingFilters(command) ?? []).filter(
+    ({ previous }) => !/^tee(\s|$)/.test(previous.trim()),
+  )
   const [first] = insertions
   if (first === undefined) return undefined
 
@@ -138,6 +166,23 @@ export function insertTee(
     rewritten = rewritten.slice(0, at) + teeStage(logPath) + rewritten.slice(at)
   }
   return { command: rewritten, filter: first.filter }
+}
+
+/**
+ * The manx log a pipeline already writes: a `tee` to `<logDir>/manx-*.log`
+ * directly before a trailing filter, after at least one other stage.
+ */
+export function findTeeLog(
+  command: string,
+  logDir: string,
+): { log: string; filter: string } | undefined {
+  for (const { filter, previous, isPreviousFirst } of trailingFilters(command) ?? []) {
+    if (isPreviousFirst) continue
+    const log = teeTarget(previous)
+    if (log === undefined || !log.startsWith(`${logDir}/`)) continue
+    if (/^manx-[^/]+\.log$/.test(log.slice(logDir.length + 1))) return { log, filter }
+  }
+  return undefined
 }
 
 /** Removes every `tee` stage `insertTee` added for this log. */

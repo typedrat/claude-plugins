@@ -1,5 +1,5 @@
 import { expect, test } from 'claude-code/testing'
-import { insertTee, removeTee } from './pipeline'
+import { findTeeLog, insertTee, removeTee } from './pipeline'
 
 const LOG = '/logs/manx-1.log'
 const TEE = "tee '/logs/manx-1.log' | "
@@ -31,6 +31,8 @@ const UNCHANGED = [
   'echo "unterminated | tail',
   'ls || tail -1',
   'ls',
+  'make | tee build.log | tail -3',
+  "make | tee '/logs/manx-1.log' | tail -3",
 ]
 
 test('a trailing filter gets a tee stage in front of it', () => {
@@ -56,4 +58,29 @@ test('removing the tee stage restores the original command', () => {
     expect(removeTee(insertTee(command, LOG)!.command, LOG)).toBe(command)
   }
   expect(removeTee('ls', LOG)).toBe('ls')
+})
+
+test('a tee to a manx log in the log directory before a filter is recognised', () => {
+  expect(findTeeLog('make | tee /scratch/manx-build.log | tail -3', '/scratch')).toEqual({
+    log: '/scratch/manx-build.log',
+    filter: 'tail',
+  })
+  expect(findTeeLog("make 2>&1 | tee '/scratch/manx-b.log' | grep x", '/scratch')).toEqual({
+    log: '/scratch/manx-b.log',
+    filter: 'grep',
+  })
+})
+
+test('other tees are not taken for a manx log', () => {
+  for (const command of [
+    'make | tee /elsewhere/manx-b.log | tail',
+    'make | tee /scratch/build.log | tail',
+    'make | tee /scratch/../etc/manx-b.log | tail',
+    'make | tee -a /scratch/manx-b.log | tail',
+    'make | tee /scratch/manx-b.log',
+    'make | tee /scratch/manx-b.log | wc -l',
+    'tee /scratch/manx-b.log | tail',
+  ]) {
+    expect(findTeeLog(command, '/scratch')).toBe(undefined)
+  }
 })

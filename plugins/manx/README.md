@@ -4,8 +4,10 @@ A Claude Code plugin for Bash pipelines that end in an output filter, such as
 `cargo test 2>&1 | tail -30`. Normally you see nothing until the command
 finishes, and everything the filter drops is lost.
 
-manx rewrites the command before it runs, putting `tee <log>` in front of the
-final filter: `cargo test 2>&1 | tee <log> | tail -30`. Then:
+manx asks Claude, through a short system-prompt section, to put a `tee` to a
+log in front of the final filter itself:
+`cargo test 2>&1 | tee <scratchpad>/manx-cargo-test.log | tail -30`. When
+Claude leaves it out, manx inserts the `tee` before the command runs. Then:
 
 - while the command runs, the last ten lines of the log are shown under its
   tool call;
@@ -19,7 +21,10 @@ run in the background, heredocs, backticks, comments and anything the parser
 cannot classify with certainty run unchanged.
 
 Permission rules judge the command as Claude wrote it, so an allow rule for
-`cargo test:*` still covers the rewritten pipeline. Logs are written to the
+`cargo test:*` still covers a pipeline manx rewrote. Auto mode judged by the
+server reviews each command before manx sees it and refuses one manx changed,
+asking Claude to send it again as rewritten; the system-prompt section is what
+keeps that rare. Logs are written to the
 session's scratchpad directory, or beside the transcript when there is none.
 
 ## Installing
