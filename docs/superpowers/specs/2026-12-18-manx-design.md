@@ -87,3 +87,9 @@ The person chose this direction:
 - Silent rewriting stays as the fallback when Claude leaves the tee out; it
   never rewrites a pipeline whose filter already has a `tee` stage in front.
 - The note is added only to a call that ran without error.
+
+The instruction lives in the Bash tool's description (`tool.describe`), not a
+system-prompt section: another plugin in the person's setup skips
+`prompt.compose` hooks beneath it. Inserted tees append (`tee -a`) to a log
+emptied before the command runs, so several pipelines in one command, or one
+in a loop, all keep their output.

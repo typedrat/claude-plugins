@@ -36,7 +36,7 @@ test('a pipeline ending in a filter runs through tee and the model is told where
 
   const result = await $.tool.call({ tool: 'Bash', command: 'make | tail -3', tool_use_id: 'u1' })
 
-  expect(commands).toEqual([`make | tee '${LOG}' | tail -3`])
+  expect(commands).toEqual([`make | tee -a '${LOG}' | tail -3`])
   expect(result.context).toContain(
     `Full output (2.0 KiB) of this command saved to ${LOG}; read it for lines the tail stage omitted.`,
   )
@@ -74,7 +74,7 @@ test('the permission check judges the command as the model wrote it', async ($, 
   await $.tool.call({ tool: 'Bash', command: 'make | tail -3', tool_use_id: 'u1' })
 
   expect(checked).toEqual(['make | tail -3'])
-  expect(commands).toEqual([`make | tee '${LOG}' | tail -3`])
+  expect(commands).toEqual([`make | tee -a '${LOG}' | tail -3`])
 })
 
 test('without a scratchpad the log goes beside the transcript', async ($, on) => {
@@ -83,7 +83,7 @@ test('without a scratchpad the log goes beside the transcript', async ($, on) =>
 
   await $.tool.call({ tool: 'Bash', command: 'make | tail -3', tool_use_id: 'u1' })
 
-  expect(commands).toEqual(["make | tee '/t/s/tool-results/manx-u1.log' | tail -3"])
+  expect(commands).toEqual(["make | tee -a '/t/s/tool-results/manx-u1.log' | tail -3"])
 })
 
 test('with neither a scratchpad nor a transcript the command runs unchanged', async ($, on) => {
@@ -97,7 +97,7 @@ test('with neither a scratchpad nor a transcript the command runs unchanged', as
 
 const LINES = Array.from({ length: 15 }, (_, i) => `line ${i + 1}`).join('\n') + '\n'
 
-function toolRow(isRunning: boolean, command = `make | tee '${LOG}' | tail -3`) {
+function toolRow(isRunning: boolean, command = `make | tee -a '${LOG}' | tail -3`) {
   return {
     plugin: 'manx',
     component: 'ToolUse',
@@ -197,20 +197,16 @@ test('a running call with a tee Claude wrote shows its log', async ($, on) => {
   await ui.unmount()
 })
 
-test('the system prompt tells Claude to tee filtered pipelines into the scratchpad', async ($, on) => {
+test('the Bash tool description tells Claude to tee filtered pipelines into the scratchpad', async ($, on) => {
   on('session.info', () => ({ value: { transcriptPath: '/t/s.jsonl', scratchpadDir: '/scratch' } }))
-  on('prompt.compose', () => ({ sections: [{ id: 'core', text: 'core', scope: 'shared' }] }))
+  on('tool.describe', (_, e) => ({ description: e.description }))
 
-  const { sections } = await $.prompt.compose({
-    model: 'claude-opus-5-5',
-    promptModel: 'claude-opus-5-5',
-    surfaces: ['terminal'],
-    tools: ['Bash'],
-    outputStyle: null,
-    traits: [],
+  const { description } = await $.tool.describe({
+    tool: 'Bash',
+    description: 'Executes a bash command.',
+    provider: { plugin: 'engine', tier: 'core' },
   })
 
-  const manx = sections.find(section => section.id === 'manx')
-  expect(manx?.scope).toBe('session')
-  expect(manx?.text).toContain('tee /scratch/manx-')
+  expect(description.startsWith('Executes a bash command.')).toBe(true)
+  expect(description).toContain('tee /scratch/manx-')
 })

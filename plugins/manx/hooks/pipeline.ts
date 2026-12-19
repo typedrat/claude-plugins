@@ -15,8 +15,10 @@ export function shellQuote(value: string): string {
   return `'${value.replaceAll("'", "'\\''")}'`
 }
 
+// Appending, so several pipelines (or a loop) in one command all keep their
+// output; the log is emptied before the command runs.
 function teeStage(logPath: string): string {
-  return `tee ${shellQuote(logPath)} | `
+  return `tee -a ${shellQuote(logPath)} | `
 }
 
 type Pipeline = { stageStarts: number[]; end: number }
@@ -140,9 +142,9 @@ function trailingFilters(command: string): TrailingFilter[] | undefined {
   return found
 }
 
-/** The file a `tee` stage writes when it names exactly one, without options. */
+/** The file a `tee` stage writes when it names exactly one, with no option but `-a`. */
 function teeTarget(stage: string): string | undefined {
-  const match = /^tee\s+(?:'([^']*)'|"([^"$`\\]*)"|([^\s'"$`\\;|&<>]+))$/.exec(stage.trim())
+  const match = /^tee\s+(?:-a\s+)?(?:'([^']*)'|"([^"$`\\]*)"|([^\s'"$`\\;|&<>]+))$/.exec(stage.trim())
   return match === null ? undefined : (match[1] ?? match[2] ?? match[3])
 }
 

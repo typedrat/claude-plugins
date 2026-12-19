@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import { findTeeLog, insertTee, removeTee } from './pipeline'
 
 const LOG = '/logs/manx-1.log'
-const TEE = "tee '/logs/manx-1.log' | "
+const TEE = "tee -a '/logs/manx-1.log' | "
 
 const REWRITTEN: ReadonlyArray<[string, string, string]> = [
   ['cargo test 2>&1 | tail -30', `cargo test 2>&1 | ${TEE}tail -30`, 'tail'],
@@ -49,7 +49,7 @@ test('commands without a top-level trailing filter are left alone', () => {
 
 test('a log path holding a single quote is quoted for the shell', () => {
   expect(insertTee('a | tail', "/it's.log")?.command).toBe(
-    "a | tee '/it'\\''s.log' | tail",
+    "a | tee -a '/it'\\''s.log' | tail",
   )
 })
 
@@ -65,6 +65,10 @@ test('a tee to a manx log in the log directory before a filter is recognised', (
     log: '/scratch/manx-build.log',
     filter: 'tail',
   })
+  expect(findTeeLog('make | tee -a /scratch/manx-a.log | head', '/scratch')).toEqual({
+    log: '/scratch/manx-a.log',
+    filter: 'head',
+  })
   expect(findTeeLog("make 2>&1 | tee '/scratch/manx-b.log' | grep x", '/scratch')).toEqual({
     log: '/scratch/manx-b.log',
     filter: 'grep',
@@ -76,11 +80,17 @@ test('other tees are not taken for a manx log', () => {
     'make | tee /elsewhere/manx-b.log | tail',
     'make | tee /scratch/build.log | tail',
     'make | tee /scratch/../etc/manx-b.log | tail',
-    'make | tee -a /scratch/manx-b.log | tail',
+    'make | tee -i /scratch/manx-b.log | tail',
     'make | tee /scratch/manx-b.log',
     'make | tee /scratch/manx-b.log | wc -l',
     'tee /scratch/manx-b.log | tail',
   ]) {
     expect(findTeeLog(command, '/scratch')).toBe(undefined)
   }
+})
+
+test('several filtered pipelines append to the one log', () => {
+  expect(insertTee('a | tail -1; b | head -1', LOG)?.command).toBe(
+    `a | ${TEE}tail -1; b | ${TEE}head -1`,
+  )
 })

@@ -20,18 +20,17 @@ async function logPathFor($: EngineInterface, toolUseId: string): Promise<string
 
 function instructions(directory: string): string {
   return [
-    '# Filtered Bash output',
-    '',
-    'When a Bash command is a pipeline ending in `tail`, `head`, `grep`, `egrep`, ' +
-      '`fgrep`, `rg` or `sed -n`, put a `tee` stage directly in front of that filter, ' +
-      `writing to \`${directory}/manx-<name>.log\` with a short <name> not used before ` +
-      'in this session. For example:',
+    'When a command is a pipeline ending in `tail`, `head`, `grep`, `egrep`, `fgrep`, ' +
+      '`rg` or `sed -n`, put a `tee` stage directly in front of that filter, writing to ' +
+      `\`${directory}/manx-<name>.log\` with a short <name> not used before in this ` +
+      'session. For example:',
     '',
     `    cargo test 2>&1 | tee ${directory}/manx-cargo-test.log | tail -30`,
     '',
-    'The person watches that file while the command runs, and the result names it ' +
-      'so you can read the lines the filter left out. Leave it out of commands run ' +
-      'in the background.',
+    'Where one command holds several such pipelines or runs one in a loop, give each ' +
+      'the same log with `tee -a`. The person watches the log while the command runs, ' +
+      'and the result names it so you can read the lines the filter left out. Leave it ' +
+      'out of commands run in the background.',
   ].join('\n')
 }
 
@@ -97,12 +96,15 @@ export const register: Register = on => {
     return { ...ran, context: [...(ran.context ?? []), note] }
   }).catch(($, e, next) => next(e))
 
-  on('prompt.compose', async ($, e, next) => {
-    const { sections } = await next(e)
+  on('tool.describe', { tool: 'Bash' }, async ($, e, next) => {
+    const described = await next(e)
     const directory = await logDirectoryOf($)
-    if (directory === undefined) return { sections }
+    if (directory === undefined) return described
+    // Without this a description added mid-session waits for a compaction.
     return {
-      sections: [...sections, { id: 'manx', scope: 'session', text: instructions(directory) }],
+      ...described,
+      description: `${described.description}\n\n${instructions(directory)}`,
+      breakPromptCache: true,
     }
   })
 
