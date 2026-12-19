@@ -68,3 +68,22 @@ it hot-reloads.
 The shell tokenizer: enough to split top-level `|`, `&&`, `||`, `;` outside
 quotes, `$(…)`, backticks, braces and subshells, and to bail out on heredocs
 or anything it does not recognize.
+
+## Revision: Claude writes the tee (2026-12-18)
+
+A live test in a session judged by server-side auto mode showed that the
+server reviews each call as the model wrote it, before any client hook runs,
+and refuses a call whose input a hook changed afterwards. Silent rewriting
+therefore costs a refused call and a resend for every filtered pipeline.
+
+The person chose this direction:
+
+- manx adds a system-prompt section telling Claude to put
+  `tee <log directory>/manx-<name>.log` before a trailing filter itself, so the
+  reviewed command is the one that runs.
+- manx recognises a pipeline whose trailing filter is preceded by a `tee` to a
+  `manx-*.log` file in its log directory, and gives that call the live view and
+  the model note, exactly as for a rewrite.
+- Silent rewriting stays as the fallback when Claude leaves the tee out; it
+  never rewrites a pipeline whose filter already has a `tee` stage in front.
+- The note is added only to a call that ran without error.
