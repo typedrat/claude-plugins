@@ -16,9 +16,13 @@ Claude leaves it out, manx inserts the `tee` before the command runs. Then:
   and its size, so it can read the lines the filter left out.
 
 Recognized filters: `tail`, `head`, `grep`, `egrep`, `fgrep`, `rg`, and `sed`
-with `-n`. Only the last stage of a top-level pipeline is considered. Commands
-run in the background, heredocs, backticks, comments and anything the parser
-cannot classify with certainty run unchanged.
+with `-n`. Commands are read with [unbash](https://github.com/webpro-nl/unbash),
+a full Bash parser. A pipeline qualifies when its last stage is one of those
+filters and its output reaches the command's own output: at the top level or
+inside an `if`, `for`, `while`, `case`, `{ … }` or `( … )` body. Pipelines
+inside `$(…)`, function definitions, background jobs, or that are themselves a
+stage of a larger pipeline are left alone, as is any command that does not
+parse cleanly or that reads `PIPESTATUS`.
 
 Permission rules judge the command as Claude wrote it, so an allow rule for
 `cargo test:*` still covers a pipeline manx rewrote. Auto mode judged by the
@@ -43,7 +47,16 @@ claude plugin install manx --marketplace typedrat/claude-plugins
 
 ## Developing
 
+The hooks module, `hooks/register.tsx`, is loaded as written. The logic it
+imports lives in `src/` and is bundled with its dependencies into `hooks/lib/`
+by [Bun](https://bun.sh). The bundle is committed, because installing the
+plugin runs no build step.
+
 ```
-claude --plugin-dir plugins/manx
-claude plugin test plugins/manx
+bun install
+bun run build          # src/ -> hooks/lib/
+bun run test           # unit tests in src/*.spec.ts
+bun run check-build    # fails when hooks/lib/ is out of date with src/
+claude plugin test .   # hook and drawing tests, against the bundle
+claude --plugin-dir .
 ```

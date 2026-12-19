@@ -108,3 +108,14 @@ person's terminal palette); bright, 256-colour and 24-bit colours become hex.
 Plain text is drawn in the default colour, not dimmed. Every other
 escape sequence and control character is dropped, and text a carriage return
 overwrote is not shown.
+
+Parsing with unbash: the hand-written scanner is replaced by unbash, a Bash
+parser, so `case` patterns, loops, conditionals and heredocs are read as Bash
+reads them. A pipeline qualifies anywhere its output reaches the command's
+output (the top-level list and the bodies of compound commands), never inside
+a substitution, a function definition, a background job, or as a stage of a
+larger pipeline. A command with any parse error is left as it is. `tee`
+targets are read from parsed words, and one that would expand (parameters,
+globs, braces) is not taken for a manx log. The logic lives in `src/` and is
+bundled with Bun into `hooks/lib/`, which is committed; `hooks/register.tsx`
+stays source, because the hooks loader reads it statically.

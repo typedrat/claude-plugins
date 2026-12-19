@@ -2,14 +2,14 @@
  * Finds pipelines whose last stage is an output filter and puts a `tee` stage
  * in front of that filter, so the unfiltered stream is also written to a log.
  *
- * The scanner is deliberately conservative: anything it cannot classify with
- * certainty (heredocs, backticks, `$'…'` strings, comments, unbalanced quotes
- * or brackets) leaves the command untouched, because a wrong rewrite changes
- * what runs.
+ * Commands are read with a full Bash parser. A command that does not parse
+ * cleanly is left untouched, because a wrong rewrite changes what runs.
  */
 
+import { parse } from 'unbash'
+import type { CommandNode, CompoundList, PipelineNode, Statement, Word } from 'unbash'
+
 const FILTERS = new Set(['tail', 'head', 'grep', 'egrep', 'fgrep', 'rg', 'sed'])
-const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 /** Quotes a value as one shell word using single quotes. */
 export function shellQuote(value: string): string {
@@ -22,149 +22,113 @@ function teeStage(logPath: string): string {
   return `tee -a ${shellQuote(logPath)} | `
 }
 
-type Pipeline = { stageStarts: number[]; end: number }
+type Stage = Extract<CommandNode, { type: 'Command' }>
 
-/**
- * Splits a command into its top-level pipelines; undefined when unsure.
- *
- * Nesting is tracked as a stack, because quotes inside `$(…)` or `${…}` that
- * sit within double quotes start afresh: `"$(echo "a | tail")"` holds no
- * top-level pipe.
- */
-function scanPipelines(command: string): Pipeline[] | undefined {
-  if (command.includes('<<') || command.includes('`') || command.includes("$'")) return undefined
-
-  const pipelines: Pipeline[] = []
-  let stageStarts = [0]
-  const stack: Array<'(' | '{' | '"'> = []
-
-  const finish = (end: number, next: number): void => {
-    pipelines.push({ stageStarts, end })
-    stageStarts = [next]
-  }
-
-  for (let i = 0; i < command.length; i++) {
-    const c = command[i]
-    const next = command[i + 1]
-
-    if (stack.at(-1) === '"') {
-      if (c === '\\') i++
-      else if (c === '"') stack.pop()
-      else if (c === '$' && (next === '(' || next === '{')) {
-        stack.push(next)
-        i++
-      }
-      continue
-    }
-
-    if (c === '\\') {
-      i++
-      continue
-    }
-    if (c === "'") {
-      const close = command.indexOf("'", i + 1)
-      if (close === -1) return undefined
-      i = close
-      continue
-    }
-    if (c === '"' || c === '(' || c === '{') {
-      stack.push(c)
-      continue
-    }
-    if (c === ')' || c === '}') {
-      if (stack.pop() !== (c === ')' ? '(' : '{')) return undefined
-      continue
-    }
-    // A `#` that starts a word opens a comment, which could hide anything.
-    if (c === '#' && (i === 0 || /\s/.test(command[i - 1] ?? ''))) return undefined
-    if (stack.length > 0) continue
-
-    if (c === '|') {
-      // `>|` is a redirection that overrides noclobber, not a pipe.
-      if (command[i - 1] === '>') continue
-      if (next === '|') {
-        finish(i, i + 2)
-        i++
-      } else if (next === '&') {
-        stageStarts.push(i + 2)
-        i++
-      } else {
-        stageStarts.push(i + 1)
-      }
-    } else if (c === '&') {
-      // zsh's `&|` and `&!` background and disown a job.
-      if (next === '|' || next === '!') return undefined
-      const isRedirection = command[i - 1] === '>' || command[i - 1] === '<' || next === '>'
-      if (isRedirection) continue
-      const width = next === '&' ? 2 : 1
-      finish(i, i + width)
-      i += width - 1
-    } else if (c === ';' || c === '\n') {
-      finish(i, i + 1)
-    }
-  }
-
-  if (stack.length !== 0) return undefined
-  finish(command.length, command.length)
-  return pipelines
+/** A word's value when it is fixed text: no expansion, glob or brace. */
+function fixedValue(word: Word | undefined): string | undefined {
+  if (word === undefined) return undefined
+  const isFixed = (word.parts ?? []).every(
+    part =>
+      part.type === 'Literal' ||
+      part.type === 'SingleQuoted' ||
+      (part.type === 'DoubleQuoted' && part.parts.every(child => child.type === 'Literal')),
+  )
+  return isFixed ? word.value : undefined
 }
 
-/** The filter's name when the stage text is a recognized trailing filter. */
-function filterOf(stage: string): string | undefined {
-  const words = stage.trim().split(/\s+/)
-  let index = 0
-  while (ASSIGNMENT.test(words[index] ?? '')) index++
+function nameOf(stage: CommandNode | undefined): string | undefined {
+  if (stage?.type !== 'Command') return undefined
+  return fixedValue(stage.name)?.split('/').pop()
+}
 
-  const name = words[index]?.split('/').pop()
+/** The filter's name when the stage is a recognized trailing filter. */
+function filterOf(stage: CommandNode | undefined): string | undefined {
+  const name = nameOf(stage)
   if (name === undefined || !FILTERS.has(name)) return undefined
-  if (name === 'sed' && !words.slice(index + 1).some(word => /^-[A-Za-z]*n/.test(word))) {
-    return undefined
+  if (name === 'sed') {
+    const words = (stage as Stage).args.map(arg => (arg.type === 'Word' ? fixedValue(arg) : undefined))
+    const isQuiet = words.some(
+      word => word !== undefined && (/^-[A-Za-z]*n/.test(word) || word === '--quiet' || word === '--silent'),
+    )
+    if (!isQuiet) return undefined
   }
   return name
 }
 
-type TrailingFilter = {
-  /** Offset of the filter stage's first word. */
-  at: number
+type FilteredPipeline = {
+  /** The pipeline's stages, the filter last. */
+  stages: readonly CommandNode[]
   filter: string
-  /** The stage before the filter, and whether a stage precedes that one. */
-  previous: string
-  isPreviousFirst: boolean
-}
-
-/** Every top-level pipeline that ends in a recognized filter. */
-function trailingFilters(command: string): TrailingFilter[] | undefined {
-  const pipelines = scanPipelines(command)
-  if (pipelines === undefined) return undefined
-
-  const found: TrailingFilter[] = []
-  for (const { stageStarts, end } of pipelines) {
-    const start = stageStarts.at(-1)
-    const previousStart = stageStarts.at(-2)
-    if (start === undefined || previousStart === undefined) continue
-    const filter = filterOf(command.slice(start, end))
-    if (filter === undefined) continue
-    found.push({
-      at: start + command.slice(start, end).search(/\S/),
-      filter,
-      // The previous stage runs up to its `|` or `|&`.
-      previous: command.slice(previousStart, start).replace(/\|&?$/, ''),
-      isPreviousFirst: stageStarts.length === 2,
-    })
-  }
-  return found
-}
-
-/** The file a `tee` stage writes when it names exactly one, with no option but `-a`. */
-function teeTarget(stage: string): string | undefined {
-  const match = /^tee\s+(?:-a\s+)?(?:'([^']*)'|"([^"$`\\]*)"|([^\s'"$`\\;|&<>]+))$/.exec(stage.trim())
-  return match === null ? undefined : (match[1] ?? match[2] ?? match[3])
 }
 
 /**
- * Inserts a `tee` of the log before every top-level pipeline's trailing
- * filter that has no `tee` in front of it already. Answers the rewritten
- * command and the first filter's name, or undefined when nothing qualifies.
+ * Every pipeline ending in a recognized filter whose output reaches the
+ * command's own output: in the top-level list and in the bodies of compound
+ * commands, but not inside substitutions, function definitions, background
+ * jobs, or as a stage of a larger pipeline.
+ */
+function filteredPipelines(command: string): FilteredPipeline[] | undefined {
+  const script = parse(command)
+  // `source` is set where positions index a decoded copy of the command.
+  if ((script.errors?.length ?? 0) > 0 || script.source !== undefined) return undefined
+
+  const found: FilteredPipeline[] = []
+  const visitList = (statements: readonly Statement[]): void => {
+    for (const statement of statements) {
+      if (!statement.background) visit(statement.command)
+    }
+  }
+  const visitBody = (list: CompoundList | undefined): void => {
+    if (list !== undefined) visitList(list.commands)
+  }
+  const visit = (node: PipelineNode | Statement['command']): void => {
+    switch (node.type) {
+      case 'Pipeline': {
+        const filter = filterOf(node.commands.at(-1))
+        if (filter !== undefined && node.commands.length >= 2) {
+          found.push({ stages: node.commands, filter })
+        }
+        break
+      }
+      case 'AndOr':
+        for (const part of node.commands) visit(part)
+        break
+      case 'Redirected':
+        visit(node.command)
+        break
+      case 'If':
+        visitBody(node.clause)
+        visitBody(node.then)
+        for (const elif of node.elif) {
+          visitBody(elif.clause)
+          visitBody(elif.then)
+        }
+        visitBody(node.else)
+        break
+      case 'While':
+        visitBody(node.clause)
+        visitBody(node.body)
+        break
+      case 'For':
+      case 'Select':
+      case 'ArithmeticFor':
+      case 'Subshell':
+      case 'BraceGroup':
+        visitBody(node.body)
+        break
+      case 'Case':
+        for (const item of node.items) visitBody(item.body)
+        break
+    }
+  }
+  visitList(script.commands)
+  return found
+}
+
+/**
+ * Inserts a `tee` of the log before every trailing filter that has no `tee`
+ * in front of it already. Answers the rewritten command and the first
+ * filter's name, or undefined when nothing qualifies.
  */
 export function insertTee(
   command: string,
@@ -172,17 +136,29 @@ export function insertTee(
 ): { command: string; filter: string } | undefined {
   // An added stage shifts every pipeline status the command reads afterwards.
   if (/\b(PIPESTATUS|pipestatus)\b/.test(command)) return undefined
-  const insertions = (trailingFilters(command) ?? []).filter(
-    ({ previous }) => !/^tee(\s|$)/.test(previous.trim()),
+  const insertions = (filteredPipelines(command) ?? []).filter(
+    ({ stages }) => nameOf(stages.at(-2)) !== 'tee',
   )
   const [first] = insertions
   if (first === undefined) return undefined
 
   let rewritten = command
-  for (const { at } of [...insertions].reverse()) {
+  const positions = insertions.map(({ stages }) => stages.at(-1)?.pos ?? 0).sort((a, b) => b - a)
+  for (const at of positions) {
     rewritten = rewritten.slice(0, at) + teeStage(logPath) + rewritten.slice(at)
   }
   return { command: rewritten, filter: first.filter }
+}
+
+/** The one fixed file a `tee` stage writes, with no option but `-a`. */
+function teeTarget(stage: CommandNode | undefined): string | undefined {
+  if (nameOf(stage) !== 'tee') return undefined
+  const { args, redirects } = stage as Stage
+  if (redirects.length > 0) return undefined
+  const words = args.map(arg => (arg.type === 'Word' ? fixedValue(arg) : undefined))
+  const [first, second] = words
+  if (words.length === 1) return first
+  return words.length === 2 && first === '-a' ? second : undefined
 }
 
 /**
@@ -193,9 +169,9 @@ export function findTeeLog(
   command: string,
   logDir: string,
 ): { log: string; filter: string } | undefined {
-  for (const { filter, previous, isPreviousFirst } of trailingFilters(command) ?? []) {
-    if (isPreviousFirst) continue
-    const log = teeTarget(previous)
+  for (const { stages, filter } of filteredPipelines(command) ?? []) {
+    if (stages.length < 3) continue
+    const log = teeTarget(stages.at(-2))
     if (log === undefined || !log.startsWith(`${logDir}/`)) continue
     if (/^manx-[^/]+\.log$/.test(log.slice(logDir.length + 1))) return { log, filter }
   }
