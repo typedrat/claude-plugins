@@ -31,6 +31,13 @@ const UNCHANGED = [
   'echo "unterminated | tail',
   'ls || tail -1',
   'ls',
+  'echo "$(echo "x | tail -1")"',
+  'echo "${x:-a | tail}"',
+  'seq 5 | tail -2; echo "${PIPESTATUS[@]}"',
+  'seq 5 | tail -2; echo $pipestatus',
+  'echo hi >| head',
+  'make &| tail',
+  'make &! tail',
   'make | tee build.log | tail -3',
   "make | tee '/logs/manx-1.log' | tail -3",
 ]

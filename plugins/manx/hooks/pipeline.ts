@@ -3,8 +3,9 @@
  * in front of that filter, so the unfiltered stream is also written to a log.
  *
  * The scanner is deliberately conservative: anything it cannot classify with
- * certainty (heredocs, backticks, comments, unbalanced quotes or brackets)
- * leaves the command untouched, because a wrong rewrite changes what runs.
+ * certainty (heredocs, backticks, `$'…'` strings, comments, unbalanced quotes
+ * or brackets) leaves the command untouched, because a wrong rewrite changes
+ * what runs.
  */
 
 const FILTERS = new Set(['tail', 'head', 'grep', 'egrep', 'fgrep', 'rg', 'sed'])
@@ -23,14 +24,19 @@ function teeStage(logPath: string): string {
 
 type Pipeline = { stageStarts: number[]; end: number }
 
-/** Splits a command into its top-level pipelines; undefined when unsure. */
+/**
+ * Splits a command into its top-level pipelines; undefined when unsure.
+ *
+ * Nesting is tracked as a stack, because quotes inside `$(…)` or `${…}` that
+ * sit within double quotes start afresh: `"$(echo "a | tail")"` holds no
+ * top-level pipe.
+ */
 function scanPipelines(command: string): Pipeline[] | undefined {
-  if (command.includes('<<') || command.includes('`')) return undefined
+  if (command.includes('<<') || command.includes('`') || command.includes("$'")) return undefined
 
   const pipelines: Pipeline[] = []
   let stageStarts = [0]
-  let depth = 0
-  let quote: "'" | '"' | undefined
+  const stack: Array<'(' | '{' | '"'> = []
 
   const finish = (end: number, next: number): void => {
     pipelines.push({ stageStarts, end })
@@ -41,36 +47,41 @@ function scanPipelines(command: string): Pipeline[] | undefined {
     const c = command[i]
     const next = command[i + 1]
 
-    if (quote === "'") {
-      if (c === "'") quote = undefined
+    if (stack.at(-1) === '"') {
+      if (c === '\\') i++
+      else if (c === '"') stack.pop()
+      else if (c === '$' && (next === '(' || next === '{')) {
+        stack.push(next)
+        i++
+      }
       continue
     }
+
     if (c === '\\') {
       i++
       continue
     }
-    if (quote === '"') {
-      if (c === '"') quote = undefined
+    if (c === "'") {
+      const close = command.indexOf("'", i + 1)
+      if (close === -1) return undefined
+      i = close
       continue
     }
-    if (c === "'" || c === '"') {
-      quote = c
-      continue
-    }
-    if (c === '(' || c === '{') {
-      depth++
+    if (c === '"' || c === '(' || c === '{') {
+      stack.push(c)
       continue
     }
     if (c === ')' || c === '}') {
-      if (--depth < 0) return undefined
+      if (stack.pop() !== (c === ')' ? '(' : '{')) return undefined
       continue
     }
-    if (depth > 0) continue
-
     // A `#` that starts a word opens a comment, which could hide anything.
     if (c === '#' && (i === 0 || /\s/.test(command[i - 1] ?? ''))) return undefined
+    if (stack.length > 0) continue
 
     if (c === '|') {
+      // `>|` is a redirection that overrides noclobber, not a pipe.
+      if (command[i - 1] === '>') continue
       if (next === '|') {
         finish(i, i + 2)
         i++
@@ -81,6 +92,8 @@ function scanPipelines(command: string): Pipeline[] | undefined {
         stageStarts.push(i + 1)
       }
     } else if (c === '&') {
+      // zsh's `&|` and `&!` background and disown a job.
+      if (next === '|' || next === '!') return undefined
       const isRedirection = command[i - 1] === '>' || command[i - 1] === '<' || next === '>'
       if (isRedirection) continue
       const width = next === '&' ? 2 : 1
@@ -91,7 +104,7 @@ function scanPipelines(command: string): Pipeline[] | undefined {
     }
   }
 
-  if (quote !== undefined || depth !== 0) return undefined
+  if (stack.length !== 0) return undefined
   finish(command.length, command.length)
   return pipelines
 }
@@ -157,6 +170,8 @@ export function insertTee(
   command: string,
   logPath: string,
 ): { command: string; filter: string } | undefined {
+  // An added stage shifts every pipeline status the command reads afterwards.
+  if (/\b(PIPESTATUS|pipestatus)\b/.test(command)) return undefined
   const insertions = (trailingFilters(command) ?? []).filter(
     ({ previous }) => !/^tee(\s|$)/.test(previous.trim()),
   )

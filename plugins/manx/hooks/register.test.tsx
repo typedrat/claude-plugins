@@ -1,4 +1,5 @@
-import { expect, test, type TestBody } from 'claude-code/testing'
+import type { ToolCallResult } from 'claude-code'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
 
 const LOG = '/scratch/manx-u1.log'
 const BASH_RESULT = { stdout: 'x', stderr: '', interrupted: false, isImage: false }
@@ -14,6 +15,7 @@ function engine(
     transcriptPath: '/t/s.jsonl',
     scratchpadDir: '/scratch',
   },
+  answer: () => ToolCallResult = () => ({ result: BASH_RESULT }),
 ): void {
   on('session.info', () => ({ value: info }))
   on('fs.write', () => ({ value: undefined }))
@@ -26,7 +28,7 @@ function engine(
   })
   on('tool.call', (_, e) => {
     commands.push((e as { command: string }).command)
-    return { result: BASH_RESULT }
+    return answer()
   })
 }
 
@@ -113,14 +115,16 @@ function toolRow(isRunning: boolean, command = `make | tee -a '${LOG}' | tail -3
   } as const
 }
 
-function logOnDisk(on: On): void {
+function logOnDisk(on: On, read: () => string = () => LINES) {
+  const clock = mock.clock(on)
   on('session.info', () => ({
     value: { transcriptPath: '/t/s.jsonl', scratchpadDir: '/scratch' },
   }))
   on('fs.stat', () => ({
     value: { kind: 'file', size: LINES.length, mtimeMs: 0, isLink: false },
   }))
-  on('fs.read', () => ({ value: LINES }))
+  on('fs.read', () => ({ value: read() }))
+  return clock
 }
 
 test('a running call shows the last ten lines of its log', async ($, on) => {
@@ -152,7 +156,7 @@ test('a finished call shows where its log is', async ($, on) => {
 test('a call manx did not rewrite is drawn as the engine draws it', async ($, on) => {
   logOnDisk(on)
 
-  const ui = await $.ui.mount({ ...toolRow(true, 'make | tail -3'), surface: 'terminal' })
+  const ui = await $.ui.mount({ ...toolRow(true, 'make | wc -l'), surface: 'terminal' })
 
   expect(await ui.find({ type: 'Text', text: /line 15/ })).toBe(undefined)
   await ui.unmount()
@@ -209,4 +213,49 @@ test('the Bash tool description tells Claude to tee filtered pipelines into the 
 
   expect(description.startsWith('Executes a bash command.')).toBe(true)
   expect(description).toContain('tee /scratch/manx-')
+})
+
+test('a call that failed but wrote output still gets the note', async ($, on) => {
+  const commands: string[] = []
+  engine(on, commands, [], undefined, () => ({ isError: true, result: 'exit 1', text: 'exit 1' }))
+
+  const result = await $.tool.call({ tool: 'Bash', command: 'make | grep error', tool_use_id: 'u1' })
+
+  expect(result.context?.some(line => line.includes(LOG))).toBe(true)
+})
+
+test('a call manx rewrote shows its log while it runs', async ($, on) => {
+  logOnDisk(on)
+
+  const ui = await $.ui.mount({ ...toolRow(true, 'make | tail -3'), surface: 'terminal' })
+
+  expect((await ui.find({ type: 'Text', text: /line 15/ }))?.text).toContain('line 6')
+  await ui.unmount()
+})
+
+test('escape sequences in the log are left out of the live view', async ($, on) => {
+  logOnDisk(on, () => '\x1b[32mgreen line\x1b[0m\n\x1b]8;;https://x\x07link\x1b]8;;\x07\n')
+
+  const ui = await $.ui.mount({ ...toolRow(true), surface: 'terminal' })
+
+  expect((await ui.find({ type: 'Text', text: /green line/ }))?.text).toBe('green line\nlink')
+  await ui.unmount()
+})
+
+test('running rows share one refresh that reads each log once per tick', async ($, on) => {
+  let reads = 0
+  const clock = logOnDisk(on, () => (reads++, LINES))
+
+  const first = await $.ui.mount({ ...toolRow(true), surface: 'terminal' })
+  const second = await $.ui.mount({
+    ...toolRow(true, 'make | tee /scratch/manx-other.log | tail -3'),
+    requestId: 'u2',
+    surface: 'terminal',
+  })
+  const before = reads
+  for (let tick = 0; tick < 6; tick++) await clock.advance(500)
+
+  expect(reads - before).toBeLessThanOrEqual(12)
+  await first.unmount()
+  await second.unmount()
 })

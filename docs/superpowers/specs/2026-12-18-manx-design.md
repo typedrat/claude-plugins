@@ -93,3 +93,10 @@ system-prompt section: another plugin in the person's setup skips
 `prompt.compose` hooks beneath it. Inserted tees append (`tee -a`) to a log
 emptied before the command runs, so several pipelines in one command, or one
 in a loop, all keep their output.
+
+After the final review: the model note is added whenever the log is not
+empty, errors included (a `grep` that matches nothing exits 1, and a failing
+command's output matters most); a call refused before it ran leaves an empty
+log and gets none. The live view strips escape sequences and other control
+characters, and one timer polls every running log, publishing changes through
+plugin state so only the affected rows redraw.

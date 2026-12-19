@@ -23,8 +23,8 @@ cannot classify with certainty run unchanged.
 Permission rules judge the command as Claude wrote it, so an allow rule for
 `cargo test:*` still covers a pipeline manx rewrote. Auto mode judged by the
 server reviews each command before manx sees it and refuses one manx changed,
-asking Claude to send it again as rewritten; the tool description is what
-keeps that rare. Logs are written to the
+asking Claude to send it again as rewritten. The tool description reduces how
+often that happens, but Claude still leaves the `tee` out of some pipelines. Logs are written to the
 session's scratchpad directory, or beside the transcript when there is none.
 
 ## Installing
