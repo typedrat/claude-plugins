@@ -1,0 +1,16 @@
+{
+  "name": "manx",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/index.ts --outfile hooks/lib/index.js --format esm --target browser && tsc -p tsconfig.build.json",
+    "check-build": "sh scripts/check_build.sh",
+    "test": "bun test src"
+  },
+  "dependencies": {
+    "unbash": "6.0.6"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, test } from 'bun:test'
 import { findTeeLog, insertTee, removeTee } from './pipeline'
 
 const LOG = '/logs/manx-1.log'

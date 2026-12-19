@@ -1,7 +1,6 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { LogTail } from '../types'
-import { styledSegments } from './ansi'
-import { findTeeLog, insertTee, removeTee } from './pipeline'
+import { findTeeLog, insertTee, removeTee, styledSegments } from './lib/index.js'
 
 /**
  * Where logs go. The scratchpad comes first because sandboxed commands may
