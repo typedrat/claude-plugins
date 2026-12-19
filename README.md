@@ -23,3 +23,12 @@ claude plugin install <plugin> --marketplace typedrat/claude-plugins
   that end in a filter such as `tail` or `grep`, shows it live under the tool
   call, and tells Claude where it is saved. Install with
   `/plugin install manx --marketplace typedrat/claude-plugins`.
+
+## License
+
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT License ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.

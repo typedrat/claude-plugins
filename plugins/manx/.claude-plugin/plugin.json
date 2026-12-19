@@ -4,5 +4,6 @@
   "description": "Keeps the full output of Bash pipelines that end in tail, head, grep, rg or sed -n, shows it live, and tells Claude where it is saved.",
   "author": {
     "name": "typedrat"
-  }
+  },
+  "license": "MIT OR Apache-2.0"
 }
