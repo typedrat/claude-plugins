@@ -1,5 +1,6 @@
 import type { EngineInterface, Register, Timer } from 'claude-code'
 import type { LogTail } from '../types'
+import { styledSegments } from './ansi'
 import { findTeeLog, insertTee, removeTee } from './pipeline'
 
 /**
@@ -45,25 +46,13 @@ const TAIL_BYTES = 64 * 1024
 // a log watched longer belongs to a row that will not be drawn again.
 const WATCH_LIMIT_MS = 11 * 60 * 1000
 
-/**
- * Removes what a terminal would interpret rather than print: escape
- * sequences, other control characters, and text a carriage return overwrote.
- */
-function printable(line: string): string {
-  const visible = line
-    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '')
-    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, '')
-    .replace(/\x1b[@-_]?/g, '')
-  return (visible.split('\r').at(-1) ?? '').replace(/[\x00-\x08\x0b-\x1f\x7f]/g, '')
-}
-
 /** The last lines of a log, or none when it cannot be read. */
 async function lastLines($: EngineInterface, log: string): Promise<LogTail> {
   try {
     const { size } = await $.fs.stat(log)
     const offset = Math.max(0, size - TAIL_BYTES)
     const text = await $.fs.read(log, { offset, length: size - offset })
-    const lines = text.split('\n').map(printable)
+    const lines = text.split('\n')
     if (lines.at(-1) === '') lines.pop()
     return lines.slice(-LIVE_LINES)
   } catch {
@@ -209,7 +198,23 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         {await next(e)}
-        {lines.length > 0 && <Text dimColor>{lines.join('\n')}</Text>}
+        {lines.map(line => {
+          const segments = styledSegments(line)
+          // A space keeps a blank line's row; an empty Text may draw no row.
+          if (segments.length === 0) return <Text> </Text>
+          // Coloured output keeps its colour; plain output is dim beside the row.
+          return (
+            <Text>
+              {segments.map(({ text, style }) =>
+                Object.keys(style).length === 0 ? (
+                  <Text dimColor>{text}</Text>
+                ) : (
+                  <Text {...style}>{text}</Text>
+                ),
+              )}
+            </Text>
+          )
+        })}
       </Box>
     )
   })

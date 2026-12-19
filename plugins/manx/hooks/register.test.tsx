@@ -115,6 +115,10 @@ function toolRow(isRunning: boolean, command = `make | tee -a '${LOG}' | tail -3
   } as const
 }
 
+async function shownTexts(ui: { findAll: (query: { type: 'Text' }) => Promise<Array<{ text: string }>> }) {
+  return (await ui.findAll({ type: 'Text' })).map(found => found.text)
+}
+
 function logOnDisk(on: On, read: () => string = () => LINES) {
   const clock = mock.clock(on)
   on('session.info', () => ({
@@ -133,9 +137,10 @@ test('a running call shows the last ten lines of its log', async ($, on) => {
   for (const surface of ['terminal', 'desktop'] as const) {
     const ui = await $.ui.mount({ ...toolRow(true), surface })
 
-    const tail = await ui.find({ type: 'Text', text: /line 15/ })
-    expect(tail?.text).toContain('line 6')
-    expect(tail?.text).not.toContain('line 5\n')
+    const shown = await shownTexts(ui)
+    expect(shown).toContain('line 15')
+    expect(shown).toContain('line 6')
+    expect(shown).not.toContain('line 5')
     await ui.unmount()
   }
 })
@@ -197,7 +202,7 @@ test('a running call with a tee Claude wrote shows its log', async ($, on) => {
     surface: 'terminal',
   })
 
-  expect((await ui.find({ type: 'Text', text: /line 15/ }))?.text).toContain('line 6')
+  expect(await shownTexts(ui)).toContain('line 6')
   await ui.unmount()
 })
 
@@ -229,16 +234,19 @@ test('a call manx rewrote shows its log while it runs', async ($, on) => {
 
   const ui = await $.ui.mount({ ...toolRow(true, 'make | tail -3'), surface: 'terminal' })
 
-  expect((await ui.find({ type: 'Text', text: /line 15/ }))?.text).toContain('line 6')
+  expect(await shownTexts(ui)).toContain('line 6')
   await ui.unmount()
 })
 
-test('escape sequences in the log are left out of the live view', async ($, on) => {
+test('coloured output keeps its colour in the live view and plain text stays dim', async ($, on) => {
   logOnDisk(on, () => '\x1b[32mgreen line\x1b[0m\n\x1b]8;;https://x\x07link\x1b]8;;\x07\n')
 
   const ui = await $.ui.mount({ ...toolRow(true), surface: 'terminal' })
 
-  expect((await ui.find({ type: 'Text', text: /green line/ }))?.text).toBe('green line\nlink')
+  const texts = await ui.findAll({ type: 'Text' })
+  expect(texts.some(t => t.text === 'green line' && t.props.color === 'green')).toBe(true)
+  expect(texts.some(t => t.text === 'link' && t.props.dimColor === true)).toBe(true)
+  expect(texts.every(t => !t.text.includes('\x1b'))).toBe(true)
   await ui.unmount()
 })
 
@@ -258,4 +266,14 @@ test('running rows share one refresh that reads each log once per tick', async (
   expect(reads - before).toBeLessThanOrEqual(12)
   await first.unmount()
   await second.unmount()
+})
+
+test('a blank line in the log stays a row of the live view', async ($, on) => {
+  logOnDisk(on, () => 'before\n\nafter\n')
+
+  const ui = await $.ui.mount({ ...toolRow(true), surface: 'terminal' })
+
+  const shown = await shownTexts(ui)
+  expect(shown.slice(shown.indexOf('before'))).toEqual(['before', 'before', ' ', 'after', 'after'])
+  await ui.unmount()
 })
