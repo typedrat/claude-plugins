@@ -105,6 +105,6 @@ Colour in the live view: drawn text may hold no escape sequences, so manx
 reads SGR sequences and draws each styled run as its own Text with the
 matching props. The eight basic colours keep their names (following the
 person's terminal palette); bright, 256-colour and 24-bit colours become hex.
-Coloured runs are drawn at full strength and plain text dim. Every other
+Plain text is drawn in the default colour, not dimmed. Every other
 escape sequence and control character is dropped, and text a carriage return
 overwrote is not shown.

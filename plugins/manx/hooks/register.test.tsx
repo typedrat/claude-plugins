@@ -238,14 +238,15 @@ test('a call manx rewrote shows its log while it runs', async ($, on) => {
   await ui.unmount()
 })
 
-test('coloured output keeps its colour in the live view and plain text stays dim', async ($, on) => {
+test('coloured output keeps its colour in the live view and plain text is drawn as is', async ($, on) => {
   logOnDisk(on, () => '\x1b[32mgreen line\x1b[0m\n\x1b]8;;https://x\x07link\x1b]8;;\x07\n')
 
   const ui = await $.ui.mount({ ...toolRow(true), surface: 'terminal' })
 
   const texts = await ui.findAll({ type: 'Text' })
   expect(texts.some(t => t.text === 'green line' && t.props.color === 'green')).toBe(true)
-  expect(texts.some(t => t.text === 'link' && t.props.dimColor === true)).toBe(true)
+  expect(texts.some(t => t.text === 'link')).toBe(true)
+  expect(texts.some(t => t.props.dimColor === true)).toBe(false)
   expect(texts.every(t => !t.text.includes('\x1b'))).toBe(true)
   await ui.unmount()
 })

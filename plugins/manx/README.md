@@ -10,7 +10,7 @@ put a `tee` to a log in front of the final filter itself:
 Claude leaves it out, manx inserts the `tee` before the command runs. Then:
 
 - while the command runs, the last ten lines of the log are shown under its
-  tool call, keeping the output's colours (plain text is drawn dim);
+  tool call, keeping the output's colours and styles;
 - once it finishes, the call shows the log's path;
 - Claude receives the filtered output as before, plus a note naming the log
   and its size, so it can read the lines the filter left out.

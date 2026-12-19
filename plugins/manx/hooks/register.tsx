@@ -202,16 +202,11 @@ export const register: Register = on => {
           const segments = styledSegments(line)
           // A space keeps a blank line's row; an empty Text may draw no row.
           if (segments.length === 0) return <Text> </Text>
-          // Coloured output keeps its colour; plain output is dim beside the row.
           return (
             <Text>
-              {segments.map(({ text, style }) =>
-                Object.keys(style).length === 0 ? (
-                  <Text dimColor>{text}</Text>
-                ) : (
-                  <Text {...style}>{text}</Text>
-                ),
-              )}
+              {segments.map(({ text, style }) => (
+                <Text {...style}>{text}</Text>
+              ))}
             </Text>
           )
         })}
